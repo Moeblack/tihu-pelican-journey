@@ -1,0 +1,1466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Epic Pelican Journey - Procedural Simulation</title>
+    <style>
+        /* =========================================================================
+           CSS ARCHITECTURE & GLASSMORPHISM UI
+           ========================================================================= */
+        :root {
+            --ui-bg: rgba(15, 23, 42, 0.7);
+            --ui-border: rgba(255, 255, 255, 0.15);
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent: #38bdf8;
+            --accent-glow: rgba(56, 189, 248, 0.5);
+            --danger: #f43f5e;
+            --font-stack: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+
+        body, html {
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background-color: #020617;
+            font-family: var(--font-stack);
+        }
+
+        /* -------------------------------------------------------------------------
+           CANVAS & SVG LAYERING
+           ------------------------------------------------------------------------- */
+        .layer {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none;
+        }
+
+        #bg-canvas { z-index: 1; }  /* Sky, Stars, Mountains, Trees */
+        #mid-canvas { z-index: 2; } /* Ocean, Boardwalk, Boids */
+        
+        #svg-wrapper {
+            position: absolute;
+            z-index: 3;
+            width: 1200px;
+            height: 900px;
+            bottom: -50px;
+            left: 50%;
+            transform: translateX(-50%);
+            pointer-events: none;
+            filter: drop-shadow(0 30px 25px rgba(0,0,0,0.5));
+            transition: filter 0.5s ease;
+        }
+
+        #main-svg {
+            width: 100%;
+            height: 100%;
+            overflow: visible;
+        }
+
+        #fg-canvas { z-index: 4; }  /* Weather Particles, Splashes, Dust */
+
+        /* -------------------------------------------------------------------------
+           USER INTERFACE DASHBOARD
+           ------------------------------------------------------------------------- */
+        #dashboard {
+            position: absolute;
+            top: 25px; right: 25px;
+            width: 360px;
+            background: var(--ui-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--ui-border);
+            border-radius: 20px;
+            padding: 25px;
+            color: var(--text-main);
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+            z-index: 10;
+            opacity: 0;
+            pointer-events: none;
+            transform: translateX(50px);
+            transition: all 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        #dashboard.active {
+            opacity: 1;
+            pointer-events: auto;
+            transform: translateX(0);
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 24px;
+            border-bottom: 1px solid var(--ui-border);
+            padding-bottom: 16px;
+        }
+
+        .header h1 {
+            font-size: 1.5rem;
+            font-weight: 800;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            background: linear-gradient(to right, #38bdf8, #818cf8);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .control-group { margin-bottom: 20px; }
+
+        .control-label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .control-label .val {
+            color: var(--accent);
+            font-family: monospace;
+            font-size: 1rem;
+        }
+
+        /* Custom Range Slider */
+        input[type=range] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]:focus { outline: none; }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 6px; cursor: pointer;
+            background: rgba(255, 255, 255, 0.1); border-radius: 3px;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            height: 18px; width: 18px; border-radius: 50%;
+            background: var(--accent); cursor: pointer;
+            -webkit-appearance: none;
+            appearance: none; margin-top: -6px;
+            box-shadow: 0 0 12px var(--accent-glow);
+            transition: transform 0.1s;
+        }
+        input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.2); }
+
+        /* Buttons */
+        .btn-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: var(--text-muted);
+            padding: 10px; border-radius: 10px;
+            font-size: 0.85rem; font-weight: 600;
+            cursor: pointer; transition: all 0.2s;
+            text-align: center; text-transform: uppercase;
+        }
+
+        .btn:hover { background: rgba(255, 255, 255, 0.1); color: var(--text-main); }
+        .btn.active {
+            background: rgba(56, 189, 248, 0.15); border-color: var(--accent);
+            color: var(--accent); box-shadow: inset 0 0 15px var(--accent-glow);
+        }
+
+        .btn-action {
+            grid-column: span 2;
+            background: linear-gradient(135deg, #f59e0b, #d97706);
+            color: white; border: none; font-size: 1rem;
+            box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);
+        }
+        .btn-action:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(245, 158, 11, 0.6); }
+        .btn-action:active { transform: translateY(1px); }
+
+        /* Stats Bar */
+        .stats {
+            display: flex; justify-content: space-between;
+            padding-top: 16px; border-top: 1px solid var(--ui-border);
+        }
+        .stat-box { text-align: center; }
+        .stat-box .title { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px; }
+        .stat-box .value { font-size: 1.2rem; font-weight: bold; font-family: monospace; color: var(--text-main); }
+
+        /* -------------------------------------------------------------------------
+           STARTUP OVERLAY
+           ------------------------------------------------------------------------- */
+        #start-screen {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: #020617; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; z-index: 100;
+            transition: opacity 1s ease;
+        }
+
+        #start-screen h1 {
+            font-size: 3.5rem; margin-bottom: 20px;
+            background: linear-gradient(to right, #38bdf8, #818cf8);
+            -webkit-background-clip: text;
+            background-clip: text; -webkit-text-fill-color: transparent;
+        }
+
+        #start-screen p {
+            color: #94a3b8; margin-bottom: 40px; font-size: 1.1rem;
+            max-width: 600px; text-align: center; line-height: 1.6;
+        }
+
+        #start-btn {
+            background: var(--accent); color: #020617; border: none;
+            padding: 16px 40px; font-size: 1.2rem; font-weight: bold;
+            border-radius: 30px; cursor: pointer; box-shadow: 0 10px 30px var(--accent-glow);
+            transition: transform 0.2s; text-transform: uppercase; letter-spacing: 2px;
+        }
+        #start-btn:hover { transform: scale(1.05); }
+
+    </style>
+</head>
+<body>
+
+    <div id="start-screen">
+        <h1>The Pelican Journey</h1>
+        <p>A massive procedural HTML5 Canvas & SVG engine featuring Inverse Kinematics, Boid Flocking AI, Verlet Cloth Integration, Web Audio Synthesis, and Perlin Noise Terrain.</p>
+        <button id="start-btn">Initialize World</button>
+    </div>
+
+    <div id="dashboard">
+        <div class="header">
+            <h1>Navigator</h1>
+            <p style="font-size: 0.75rem; color: #94a3b8; letter-spacing: 2px; text-transform: uppercase;">Environment Control</p>
+        </div>
+
+        <div class="control-group">
+            <div class="control-label">
+                <span>Cruising Speed</span><span class="val" id="val-speed">15.0 km/h</span>
+            </div>
+            <input type="range" id="inp-speed" min="0" max="35" step="0.5" value="15">
+        </div>
+
+        <div class="control-group">
+            <div class="control-label">
+                <span>Time of Day</span><span class="val" id="val-time">12:00</span>
+            </div>
+            <input type="range" id="inp-time" min="0" max="23.9" step="0.1" value="12">
+        </div>
+
+        <div class="control-label" style="margin-top: 30px;"><span>Atmosphere Settings</span></div>
+        <div class="btn-grid">
+            <button class="btn active" id="btn-clear">Clear Skies</button>
+            <button class="btn" id="btn-rain">Heavy Rain</button>
+            <button class="btn" id="btn-snow">Gentle Snow</button>
+            <button class="btn" id="btn-leaves">Autumn Leaves</button>
+            <button class="btn btn-action" id="btn-honk">Ring Bicycle Bell</button>
+        </div>
+
+        <div class="stats">
+            <div class="stat-box">
+                <div class="title">Distance Traveled</div>
+                <div class="value" id="stat-dist">0.0 km</div>
+            </div>
+            <div class="stat-box">
+                <div class="title">Pedal Cadence</div>
+                <div class="value" id="stat-cadence">60 rpm</div>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="bg-canvas" class="layer"></canvas>
+    <canvas id="mid-canvas" class="layer"></canvas>
+
+    <div id="svg-wrapper">
+        <svg id="main-svg" viewBox="0 0 1200 900" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+                <linearGradient id="beakGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stop-color="#fcd34d" />
+                    <stop offset="100%" stop-color="#ea580c" />
+                </linearGradient>
+                <linearGradient id="pouchGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#f59e0b" />
+                    <stop offset="50%" stop-color="#f97316" />
+                    <stop offset="100%" stop-color="#b45309" />
+                </linearGradient>
+                <linearGradient id="frameGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#38bdf8" />
+                    <stop offset="100%" stop-color="#0284c7" />
+                </linearGradient>
+                <linearGradient id="metalGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stop-color="#f8fafc" />
+                    <stop offset="100%" stop-color="#64748b" />
+                </linearGradient>
+                <radialGradient id="headlightGrad" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="rgba(255, 255, 200, 0.8)" />
+                    <stop offset="100%" stop-color="rgba(255, 255, 200, 0)" />
+                </radialGradient>
+
+                <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+                    <feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#000" flood-opacity="0.3"/>
+                </filter>
+
+                <g id="wheel-def">
+                    <circle cx="0" cy="0" r="110" fill="none" stroke="#1e293b" stroke-width="22"/> <circle cx="0" cy="0" r="99" fill="none" stroke="#e2e8f0" stroke-width="5"/> <circle cx="0" cy="0" r="95" fill="none" stroke="#94a3b8" stroke-width="3"/> <g id="spokes-group" stroke="#94a3b8" stroke-width="2"></g> <circle cx="0" cy="0" r="15" fill="url(#metalGrad)"/> <circle cx="0" cy="0" r="5" fill="#0f172a"/>
+                    <path class="wheel-blur" d="M -80 -40 A 90 90 0 0 1 80 -40" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity="0"/>
+                    <path class="wheel-blur" d="M 80 40 A 90 90 0 0 1 -80 40" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity="0"/>
+                </g>
+            </defs>
+
+            <ellipse cx="600" cy="820" rx="350" ry="20" fill="#000" opacity="0.2" id="ground-shadow" />
+
+            <g id="leg-left" opacity="0.8">
+                <path id="l-thigh" d="" stroke="#f59e0b" stroke-width="22" stroke-linecap="round"/>
+                <path id="l-calf" d="" stroke="#d97706" stroke-width="16" stroke-linecap="round"/>
+                <path id="l-foot" d="" fill="#ea580c" stroke="#c2410c" stroke-width="2" stroke-linejoin="round"/>
+                <path id="l-feather" d="" fill="#e2e8f0"/> </g>
+
+            <g id="crank-sys-left">
+                <line id="crank-arm-l" x1="500" y1="650" x2="500" y2="650" stroke="#64748b" stroke-width="14" stroke-linecap="round"/>
+                <g id="pedal-l">
+                    <rect x="-20" y="-8" width="40" height="16" rx="4" fill="#1e293b"/>
+                </g>
+            </g>
+
+            <g id="wheel-rear" transform="translate(250, 650)">
+                <use href="#wheel-def"/>
+                <circle cx="0" cy="0" r="30" fill="none" stroke="#334155" stroke-width="8" stroke-dasharray="8 6"/> </g>
+
+            <g id="drivetrain" filter="url(#shadow)">
+                <path id="bike-chain" d="M 250 635 L 500 620 A 30 30 0 0 1 500 680 L 250 665 A 15 15 0 0 1 250 635 Z" fill="none" stroke="#475569" stroke-width="6" stroke-dasharray="6 4"/>
+                <circle cx="500" cy="650" r="35" fill="#1e293b"/>
+                <circle cx="500" cy="650" r="30" fill="none" stroke="#94a3b8" stroke-width="4" stroke-dasharray="10 5"/>
+                <circle cx="500" cy="650" r="10" fill="url(#metalGrad)"/>
+            </g>
+
+            <g id="bike-frame" stroke="url(#frameGrad)" stroke-linecap="round" stroke-linejoin="round" filter="url(#shadow)">
+                <line x1="250" y1="650" x2="500" y2="650" stroke-width="16"/> <line x1="250" y1="650" x2="400" y2="420" stroke-width="14"/> <line x1="500" y1="650" x2="400" y2="420" stroke-width="18"/> <line x1="500" y1="650" x2="700" y2="400" stroke-width="22"/> <line x1="400" y1="420" x2="700" y2="400" stroke-width="18"/> <line x1="680" y1="350" x2="800" y2="650" stroke-width="16"/> <line x1="400" y1="420" x2="380" y2="350" stroke="url(#metalGrad)" stroke-width="12"/>
+                <path d="M 310 360 C 340 330 400 340 420 360 C 410 380 330 380 310 360 Z" fill="#451a03" stroke="#78350f" stroke-width="4"/>
+                
+                <line x1="700" y1="400" x2="680" y2="330" stroke="url(#metalGrad)" stroke-width="12"/>
+                <path d="M 680 330 C 720 320 750 330 760 360" fill="none" stroke="url(#metalGrad)" stroke-width="14"/>
+                <path d="M 750 345 C 760 360 750 375 740 370" fill="none" stroke="#451a03" stroke-width="16"/> </g>
+
+            <g id="basket-group" transform="translate(710, 310)" filter="url(#shadow)">
+                <polygon points="0,0 75,0 65,65 10,65" fill="#d4a373" stroke="#8b5a2b" stroke-width="4" stroke-linejoin="round"/>
+                <path d="M 5 20 L 70 20 M 8 40 L 67 40 M 20 0 L 20 65 M 35 0 L 35 65 M 50 0 L 50 65" stroke="#9c6644" stroke-width="2"/>
+                <rect x="-5" y="-5" width="85" height="12" rx="4" fill="#d4a373" stroke="#8b5a2b" stroke-width="3"/>
+                
+                <g id="fish-1" transform="translate(15, -20) rotate(-30)">
+                    <path d="M 0 0 C 15 -20 35 -10 40 10 C 20 20 0 15 0 0 Z" fill="#38bdf8"/>
+                    <path d="M 40 10 L 55 5 L 50 25 Z" fill="#0284c7"/>
+                    <circle cx="10" cy="2" r="2.5" fill="#0f172a"/><circle cx="11" cy="1" r="1" fill="#fff"/>
+                </g>
+                <g id="fish-2" transform="translate(45, -15) rotate(20)">
+                    <path d="M 0 0 C 15 -20 35 -10 40 10 C 20 20 0 15 0 0 Z" fill="#34d399"/>
+                    <path d="M 40 10 L 55 5 L 50 25 Z" fill="#059669"/>
+                    <circle cx="10" cy="2" r="2.5" fill="#0f172a"/><circle cx="11" cy="1" r="1" fill="#fff"/>
+                </g>
+            </g>
+
+            <g id="pelican-body-group" filter="url(#shadow)">
+                <path d="M 280 390 Q 200 420 180 380 Q 230 350 280 370 Z" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="3"/>
+                <path d="M 290 400 Q 190 440 170 400 Q 220 370 290 380 Z" fill="#f8fafc" stroke="#cbd5e1" stroke-width="3"/>
+                
+                <ellipse cx="380" cy="340" rx="110" ry="140" transform="rotate(30 380 340)" fill="#ffffff"/>
+                <path d="M 300 410 C 350 480 460 430 490 310 C 430 360 340 370 300 410 Z" fill="#f1f5f9"/> <path d="M 460 250 C 500 120 540 100 590 110 C 620 130 560 190 510 290 Z" fill="#ffffff"/>
+
+                <g id="pelican-head" transform="translate(590, 100)">
+                    <circle cx="0" cy="0" r="45" fill="#ffffff"/>
+                    
+                    <circle cx="5" cy="-5" r="9" fill="#0f172a"/>
+                    <circle cx="8" cy="-7" r="3" fill="#ffffff"/>
+                    <ellipse id="eye-lid" cx="5" cy="-5" rx="10" ry="10" fill="#f8fafc" transform="scale(1, 0)"/>
+
+                    <path d="M -35 -5 Q -10 -15 20 -5" fill="none" stroke="#78350f" stroke-width="10" stroke-linecap="round"/>
+                    <circle cx="-15" cy="-5" r="16" fill="#e0f7fa" stroke="#d4af37" stroke-width="5"/>
+                    <circle cx="22" cy="-5" r="16" fill="#e0f7fa" stroke="#d4af37" stroke-width="5"/>
+                    <line x1="0" y1="-5" x2="7" y2="-5" stroke="#d4af37" stroke-width="5"/>
+                    <path d="M -23 -10 L -10 2 M 14 -10 L 27 2" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+
+                    <path d="M -35 -25 C -45 -70 45 -70 45 -25 C 35 -15 -25 -15 -35 -25 Z" fill="#8b5a2b"/>
+                    <path d="M -35 -25 L -40 15 A 10 10 0 0 0 -20 15 L -15 -15 Z" fill="#5c3a21"/>
+
+                    <path d="M 35 5 Q 160 -10 250 30 Q 260 35 250 40 Q 160 20 35 15 Z" fill="url(#beakGrad)"/>
+                    
+                    <path id="pelican-pouch" d="M 35 15 Q 160 20 250 40 C 190 170 80 170 15 65 C 5 45 15 25 35 15 Z" fill="url(#pouchGrad)" opacity="0.95"/>
+                </g>
+
+                <g id="wing-group">
+                    <path d="M 390 310 C 450 270 550 280 630 310 C 660 320 690 340 690 340 C 690 340 650 360 600 355 C 500 345 440 370 390 310 Z" fill="#ffffff" stroke="#e2e8f0" stroke-width="4"/>
+                    <path d="M 430 325 Q 490 325 550 320 M 450 340 Q 500 340 540 335" fill="none" stroke="#cbd5e1" stroke-width="3" stroke-linecap="round"/>
+                    <path d="M 680 330 C 700 340 710 360 680 370 C 660 380 650 350 660 340 Z" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/> </g>
+            </g>
+
+            <path id="scarf-path" class="dynamic-path" stroke="#ef4444" stroke-width="22" d="" filter="url(#shadow)" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="scarf-path-inner" class="dynamic-path" stroke="#dc2626" stroke-width="12" d="" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle id="scarf-knot" cx="550" cy="230" r="18" fill="#ef4444" filter="url(#shadow)"/>
+
+            <g id="leg-right" filter="url(#shadow)">
+                <path id="r-feather" d="" fill="#f8fafc" stroke="#cbd5e1" stroke-width="3"/> <path id="r-thigh" d="" stroke="#fbbf24" stroke-width="26" stroke-linecap="round"/>
+                <path id="r-calf" d="" stroke="#f59e0b" stroke-width="18" stroke-linecap="round"/>
+                <path id="r-foot" d="" fill="#ea580c" stroke="#c2410c" stroke-width="3" stroke-linejoin="round"/>
+            </g>
+
+            <g id="crank-sys-right">
+                <line id="crank-arm-r" x1="500" y1="650" x2="500" y2="650" stroke="#cbd5e1" stroke-width="16" stroke-linecap="round" filter="url(#shadow)"/>
+                <circle cx="500" cy="650" r="12" fill="#0f172a"/>
+                <g id="pedal-r" filter="url(#shadow)">
+                    <rect x="-20" y="-8" width="40" height="16" rx="4" fill="#334155"/>
+                    <rect x="-16" y="-12" width="32" height="24" rx="3" fill="none" stroke="#94a3b8" stroke-width="3"/>
+                </g>
+            </g>
+
+            <g id="wheel-front" transform="translate(800, 650)">
+                <use href="#wheel-def"/>
+            </g>
+
+            <path id="headlight-beam" d="M 720 390 L 1500 150 L 1500 750 Z" fill="url(#headlightGrad)" opacity="0" style="mix-blend-mode: screen;"/>
+            <g id="headlight-housing" transform="translate(720, 390)">
+                <path d="M 0 -18 L 30 -12 L 30 12 L 0 18 Z" fill="#64748b"/>
+                <ellipse cx="30" cy="0" rx="5" ry="12" fill="#f8fafc"/>
+            </g>
+        </svg>
+    </div>
+
+    <canvas id="fg-canvas" class="layer"></canvas>
+
+
+    <script>
+        /**
+         * ==========================================
+         * 1. CORE UTILITIES & MATH
+         * ==========================================
+         */
+        class Vector2 {
+            constructor(x = 0, y = 0) { this.x = x; this.y = y; }
+            add(v) { this.x += v.x; this.y += v.y; return this; }
+            sub(v) { this.x -= v.x; this.y -= v.y; return this; }
+            mult(n) { this.x *= n; this.y *= n; return this; }
+            div(n) { this.x /= n; this.y /= n; return this; }
+            mag() { return Math.sqrt(this.x * this.x + this.y * this.y); }
+            normalize() { let m = this.mag(); if(m !== 0) this.div(m); return this; }
+            limit(max) { if(this.mag() > max) { this.normalize(); this.mult(max); } return this; }
+            static sub(v1, v2) { return new Vector2(v1.x - v2.x, v1.y - v2.y); }
+            static dist(v1, v2) { return Math.sqrt(Math.pow(v1.x - v2.x, 2) + Math.pow(v1.y - v2.y, 2)); }
+        }
+
+        const MathUtils = {
+            clamp: (val, min, max) => Math.max(min, Math.min(max, val)),
+            lerp: (a, b, t) => a + (b - a) * t,
+            random: (min, max) => Math.random() * (max - min) + min,
+            randomInt: (min, max) => Math.floor(Math.random() * (max - min + 1)) + min,
+            
+            // Format 0-24 decimal to HH:MM
+            formatTime: (time) => {
+                let hrs = Math.floor(time);
+                let mins = Math.floor((time - hrs) * 60);
+                if (hrs >= 24) hrs = 0;
+                return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
+            },
+
+            // Color Interpolation functions
+            hexToRgb: (hex) => {
+                let result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+                return result ? {
+                    r: parseInt(result[1], 16),
+                    g: parseInt(result[2], 16),
+                    b: parseInt(result[3], 16)
+                } : null;
+            },
+            lerpColor: (c1, c2, t) => {
+                let rgb1 = MathUtils.hexToRgb(c1);
+                let rgb2 = MathUtils.hexToRgb(c2);
+                let r = Math.round(MathUtils.lerp(rgb1.r, rgb2.r, t));
+                let g = Math.round(MathUtils.lerp(rgb1.g, rgb2.g, t));
+                let b = Math.round(MathUtils.lerp(rgb1.b, rgb2.b, t));
+                return `rgb(${r}, ${g}, ${b})`;
+            }
+        };
+
+        /**
+         * Classic 2D Perlin Noise Implementation for Procedural Generation
+         * Used for infinitely scrolling mountain ranges.
+         */
+        class PerlinNoise {
+            constructor() {
+                this.p = new Uint8Array(256);
+                this.permutation = new Uint8Array(512);
+                this.seed(Math.random());
+            }
+            seed(seed) {
+                let random = () => { let x = Math.sin(seed++) * 10000; return x - Math.floor(x); };
+                for (let i = 0; i < 256; i++) this.p[i] = Math.floor(random() * 256);
+                for (let i = 0; i < 512; i++) this.permutation[i] = this.p[i & 255];
+            }
+            fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+            lerp(t, a, b) { return a + t * (b - a); }
+            grad(hash, x, y, z) {
+                let h = hash & 15;
+                let u = h < 8 ? x : y;
+                let v = h < 4 ? y : h == 12 || h == 14 ? x : z;
+                return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
+            }
+            noise(x, y, z) {
+                let X = Math.floor(x) & 255; let Y = Math.floor(y) & 255; let Z = Math.floor(z) & 255;
+                x -= Math.floor(x); y -= Math.floor(y); z -= Math.floor(z);
+                let u = this.fade(x), v = this.fade(y), w = this.fade(z);
+                let A = this.permutation[X] + Y, AA = this.permutation[A] + Z, AB = this.permutation[A + 1] + Z;
+                let B = this.permutation[X + 1] + Y, BA = this.permutation[B] + Z, BB = this.permutation[B + 1] + Z;
+                return this.lerp(w, this.lerp(v, this.lerp(u, this.grad(this.permutation[AA], x, y, z),
+                    this.grad(this.permutation[BA], x - 1, y, z)),
+                    this.lerp(u, this.grad(this.permutation[AB], x, y - 1, z),
+                    this.grad(this.permutation[BB], x - 1, y - 1, z))),
+                    this.lerp(v, this.lerp(u, this.grad(this.permutation[AA + 1], x, y, z - 1),
+                    this.grad(this.permutation[BA + 1], x - 1, y, z - 1)),
+                    this.lerp(u, this.grad(this.permutation[AB + 1], x, y - 1, z - 1),
+                    this.grad(this.permutation[BB + 1], x - 1, y - 1, z - 1))));
+            }
+        }
+        const perlin = new PerlinNoise();
+
+        /**
+         * ==========================================
+         * 2. PROCEDURAL AUDIO SYNTHESIZER
+         * ==========================================
+         * Synthesizes wind, pedal clicks, and bell entirely via Web Audio API
+         */
+        class AudioEngine {
+            constructor() {
+                this.initialized = false;
+                this.ctx = null;
+            }
+
+            init() {
+                if (this.initialized) return;
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                this.ctx = new AudioContext();
+                
+                // Master Bus
+                this.masterGain = this.ctx.createGain();
+                this.masterGain.connect(this.ctx.destination);
+                this.masterGain.gain.value = 0.5;
+
+                // Wind Noise Generator (White noise -> Lowpass Filter)
+                let bufferSize = this.ctx.sampleRate * 2;
+                let noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                let output = noiseBuffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) output[i] = Math.random() * 2 - 1;
+
+                this.windGain = this.ctx.createGain();
+                this.windGain.gain.value = 0;
+                this.windGain.connect(this.masterGain);
+
+                this.windFilter = this.ctx.createBiquadFilter();
+                this.windFilter.type = 'lowpass';
+                this.windFilter.connect(this.windGain);
+
+                let windSource = this.ctx.createBufferSource();
+                windSource.buffer = noiseBuffer;
+                windSource.loop = true;
+                windSource.connect(this.windFilter);
+                windSource.start();
+
+                this.initialized = true;
+                this.lastSector = 0;
+            }
+
+            updateWind(speed) {
+                if (!this.initialized) return;
+                // Modulate filter frequency and volume based on pelican speed
+                let targetFreq = MathUtils.mapRange(speed, 0, 40, 200, 1500);
+                let targetVol = MathUtils.clamp(speed / 40, 0, 0.4);
+                this.windFilter.frequency.setTargetAtTime(targetFreq, this.ctx.currentTime, 0.1);
+                this.windGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.1);
+            }
+
+            checkPedalClick(crankAngle, speed) {
+                if (!this.initialized || speed < 2) return;
+                // Emit click twice per revolution (top and bottom dead center)
+                let sector = Math.floor(crankAngle / Math.PI);
+                if (sector !== this.lastSector) {
+                    this.lastSector = sector;
+                    this.playPedalClick();
+                }
+            }
+
+            playPedalClick() {
+                let t = this.ctx.currentTime;
+                let osc = this.ctx.createOscillator();
+                let gain = this.ctx.createGain();
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(400, t);
+                osc.frequency.exponentialRampToValueAtTime(50, t + 0.05);
+                gain.gain.setValueAtTime(0.05, t);
+                gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start(t);
+                osc.stop(t + 0.05);
+            }
+
+            playBell() {
+                if (!this.initialized) return;
+                let t = this.ctx.currentTime;
+                // Classic bicycle bell uses two detuned sine waves
+                const ring = (freq, delay) => {
+                    let osc = this.ctx.createOscillator();
+                    let gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.value = freq;
+                    gain.gain.setValueAtTime(0, t + delay);
+                    gain.gain.linearRampToValueAtTime(0.6, t + delay + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + delay + 1.2);
+                    osc.connect(gain); gain.connect(this.masterGain);
+                    osc.start(t + delay); osc.stop(t + delay + 1.2);
+                };
+                ring(1400, 0); ring(1800, 0);
+                ring(1400, 0.15); ring(1800, 0.15);
+            }
+        }
+        
+        // Polyfill map helper
+        MathUtils.mapRange = (value, inMin, inMax, outMin, outMax) => {
+            return (value - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+        };
+
+        const audio = new AudioEngine();
+
+        /**
+         * ==========================================
+         * 3. PHYSICS & KINEMATICS
+         * ==========================================
+         */
+
+        // A. Inverse Kinematics (IK) for 2-bone limbs
+        class Kinematics {
+            static solveIK(hip, target, thighLen, calfLen, flipKnee) {
+                let dx = target.x - hip.x;
+                let dy = target.y - hip.y;
+                let dist = Math.sqrt(dx * dx + dy * dy);
+
+                // Prevent hyperextension NaN crashes by clamping distance
+                let maxDist = thighLen + calfLen - 0.01;
+                let minDist = Math.abs(thighLen - calfLen) + 0.01;
+                if (dist > maxDist) {
+                    dx = (dx / dist) * maxDist; dy = (dy / dist) * maxDist; dist = maxDist;
+                } else if (dist < minDist) {
+                    dx = (dx / dist) * minDist; dy = (dy / dist) * minDist; dist = minDist;
+                }
+
+                // Law of Cosines
+                let baseAngle = Math.atan2(dy, dx);
+                let cosAngleB = (thighLen * thighLen + dist * dist - calfLen * calfLen) / (2 * thighLen * dist);
+                cosAngleB = MathUtils.clamp(cosAngleB, -1, 1);
+                let angleB = Math.acos(cosAngleB);
+
+                // Knee bend direction (Bird ankles bend backwards)
+                let thighAngle = flipKnee ? baseAngle - angleB : baseAngle + angleB;
+
+                return new Vector2(
+                    hip.x + Math.cos(thighAngle) * thighLen,
+                    hip.y + Math.sin(thighAngle) * thighLen
+                );
+            }
+        }
+
+        // B. Verlet Integration for Cloth (Pelican's Scarf)
+        class VerletPoint {
+            constructor(x, y) {
+                this.pos = new Vector2(x, y);
+                this.oldPos = new Vector2(x, y);
+            }
+        }
+
+        class VerletStick {
+            constructor(p1, p2, length) {
+                this.p1 = p1; this.p2 = p2; this.length = length;
+            }
+        }
+
+        class ScarfPhysics {
+            constructor(startX, startY) {
+                this.points = [];
+                this.sticks = [];
+                let segments = 12;
+                let segLen = 12;
+
+                for (let i = 0; i < segments; i++) {
+                    this.points.push(new VerletPoint(startX - i * segLen, startY));
+                }
+                for (let i = 0; i < segments - 1; i++) {
+                    this.sticks.push(new VerletStick(this.points[i], this.points[i + 1], segLen));
+                }
+            }
+
+            update(dt, anchorPos, speed) {
+                // Pin first node to pelican neck
+                this.points[0].pos.x = anchorPos.x;
+                this.points[0].pos.y = anchorPos.y;
+
+                // Physics Forces
+                let windX = -speed * 40 - Math.sin(Date.now() * 0.005) * 60; // Blows left
+                let gravityY = 150;
+
+                // Integration
+                for (let i = 1; i < this.points.length; i++) {
+                    let p = this.points[i];
+                    let vx = (p.pos.x - p.oldPos.x) * 0.96; // Friction
+                    let vy = (p.pos.y - p.oldPos.y) * 0.96;
+                    
+                    p.oldPos.x = p.pos.x;
+                    p.oldPos.y = p.pos.y;
+                    
+                    p.pos.x += vx + windX * dt;
+                    p.pos.y += vy + gravityY * dt;
+                }
+
+                // Relaxation (Stiffness constraints)
+                for (let iter = 0; iter < 4; iter++) {
+                    for (let stick of this.sticks) {
+                        let dx = stick.p2.pos.x - stick.p1.pos.x;
+                        let dy = stick.p2.pos.y - stick.p1.pos.y;
+                        let dist = Math.sqrt(dx * dx + dy * dy);
+                        let diff = stick.length - dist;
+                        let percent = (diff / dist) / 2;
+                        let offsetX = dx * percent;
+                        let offsetY = dy * percent;
+
+                        if (stick.p1 !== this.points[0]) {
+                            stick.p1.pos.x -= offsetX; stick.p1.pos.y -= offsetY;
+                        }
+                        if (stick.p2 !== this.points[0]) {
+                            stick.p2.pos.x += offsetX; stick.p2.pos.y += offsetY;
+                        }
+                    }
+                }
+            }
+
+            getPath() {
+                let d = `M ${this.points[0].pos.x} ${this.points[0].pos.y} `;
+                for (let i = 1; i < this.points.length - 1; i++) {
+                    let xc = (this.points[i].pos.x + this.points[i+1].pos.x) / 2;
+                    let yc = (this.points[i].pos.y + this.points[i+1].pos.y) / 2;
+                    d += `Q ${this.points[i].pos.x} ${this.points[i].pos.y}, ${xc} ${yc} `;
+                }
+                let last = this.points[this.points.length - 1];
+                d += `L ${last.pos.x} ${last.pos.y}`;
+                return d;
+            }
+        }
+
+        /**
+         * ==========================================
+         * 4. BOIDS (FLOCKING SEAGULLS)
+         * ==========================================
+         */
+        class Boid {
+            constructor(x, y) {
+                this.pos = new Vector2(x, y);
+                this.vel = new Vector2(MathUtils.random(-2, 2), MathUtils.random(-2, 2));
+                this.acc = new Vector2(0, 0);
+                this.maxSpeed = 3.5;
+                this.maxForce = 0.05;
+                this.wingPhase = Math.random() * Math.PI * 2;
+            }
+
+            flock(boids, dt) {
+                let sep = new Vector2(), ali = new Vector2(), coh = new Vector2();
+                let sepCount = 0, aliCount = 0, cohCount = 0;
+
+                for (let other of boids) {
+                    let d = Vector2.dist(this.pos, other.pos);
+                    if (d > 0) {
+                        // Separation
+                        if (d < 35) {
+                            let diff = Vector2.sub(this.pos, other.pos).normalize().div(d);
+                            sep.add(diff); sepCount++;
+                        }
+                        // Alignment & Cohesion
+                        if (d < 70) {
+                            ali.add(other.vel); aliCount++;
+                            coh.add(other.pos); cohCount++;
+                        }
+                    }
+                }
+
+                if (sepCount > 0) sep.div(sepCount).normalize().mult(this.maxSpeed).sub(this.vel).limit(this.maxForce).mult(1.5);
+                if (aliCount > 0) ali.div(aliCount).normalize().mult(this.maxSpeed).sub(this.vel).limit(this.maxForce).mult(1.0);
+                if (cohCount > 0) {
+                    coh.div(cohCount);
+                    let desired = Vector2.sub(coh, this.pos).normalize().mult(this.maxSpeed);
+                    coh = desired.sub(this.vel).limit(this.maxForce).mult(1.0);
+                }
+
+                this.acc.add(sep).add(ali).add(coh);
+                
+                // General wind drift relative to pelican speed
+                this.acc.add(new Vector2(-GlobalState.speed * 0.02, 0));
+            }
+
+            update(dt) {
+                this.vel.add(this.acc);
+                this.vel.limit(this.maxSpeed);
+                this.pos.add(this.vel);
+                this.acc.mult(0);
+                this.wingPhase += 15 * dt;
+
+                // Screen Wrapping
+                if (this.pos.x < -100) this.pos.x = GlobalState.width + 100;
+                if (this.pos.x > GlobalState.width + 100) this.pos.x = -100;
+                if (this.pos.y < -50) this.pos.y = GlobalState.oceanY;
+                if (this.pos.y > GlobalState.oceanY) this.pos.y = -50;
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.translate(this.pos.x, this.pos.y);
+                ctx.rotate(Math.atan2(this.vel.y, this.vel.x));
+                
+                ctx.fillStyle = MathUtils.lerpColor('#ffffff', '#475569', GlobalState.nightFactor);
+                ctx.strokeStyle = ctx.fillStyle;
+                
+                // Bird Body
+                ctx.beginPath();
+                ctx.moveTo(8, 0); ctx.lineTo(-4, 3); ctx.lineTo(-2, 0); ctx.lineTo(-4, -3);
+                ctx.closePath(); ctx.fill();
+
+                // Flapping Wings
+                let flap = Math.sin(this.wingPhase) * 6;
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.moveTo(2, 0); ctx.quadraticCurveTo(-2, flap, -6, flap * 1.5);
+                ctx.moveTo(2, 0); ctx.quadraticCurveTo(-2, -flap, -6, -flap * 1.5);
+                ctx.stroke();
+
+                ctx.restore();
+            }
+        }
+
+        /**
+         * ==========================================
+         * 5. PARTICLE SYSTEM (Weather, Dust, Splashes)
+         * ==========================================
+         */
+        class ParticleSystem {
+            constructor() {
+                this.particles = [];
+            }
+
+            spawn(type, amount) {
+                for (let i = 0; i < amount; i++) {
+                    let p = { type: type, x: 0, y: 0, vx: 0, vy: 0, size: 0, life: 1, maxLife: 1 };
+                    
+                    if (type === 'rain') {
+                        p.x = MathUtils.random(0, GlobalState.width * 1.5); p.y = -20;
+                        p.vx = -GlobalState.speed * 1.5 - 2; p.vy = MathUtils.random(15, 25);
+                        p.size = MathUtils.random(1, 2); p.len = MathUtils.random(15, 30);
+                    } else if (type === 'snow') {
+                        p.x = MathUtils.random(0, GlobalState.width * 1.5); p.y = -20;
+                        p.vx = -GlobalState.speed * 0.5 - MathUtils.random(0, 2); p.vy = MathUtils.random(2, 5);
+                        p.size = MathUtils.random(2, 4); p.osc = Math.random() * Math.PI * 2;
+                    } else if (type === 'leaf') {
+                        p.x = GlobalState.width + 50; p.y = MathUtils.random(0, GlobalState.oceanY);
+                        p.vx = -GlobalState.speed * 1.2 - MathUtils.random(2, 5); p.vy = MathUtils.random(-1, 2);
+                        p.size = MathUtils.random(4, 8); p.rot = Math.random() * Math.PI * 2;
+                        p.rotSpeed = MathUtils.random(-0.1, 0.1);
+                        p.color = ['#b45309', '#ea580c', '#ca8a04'][Math.floor(Math.random() * 3)];
+                    } else if (type === 'dust') {
+                        p.x = GlobalState.width / 2 - 130; p.y = GlobalState.oceanY - 10;
+                        p.vx = -GlobalState.speed * 1.2 - MathUtils.random(0, 3); p.vy = MathUtils.random(-1, -4);
+                        p.size = MathUtils.random(5, 12); p.life = MathUtils.random(0.5, 1.0); p.maxLife = p.life;
+                    } else if (type === 'splash') {
+                        p.x = GlobalState.width / 2 + MathUtils.random(-150, 150); p.y = GlobalState.oceanY;
+                        p.vx = -GlobalState.speed * 1.0 + MathUtils.random(-2, 2); p.vy = MathUtils.random(-3, -8);
+                        p.size = MathUtils.random(2, 5); p.life = MathUtils.random(0.4, 0.8); p.maxLife = p.life;
+                    }
+
+                    this.particles.push(p);
+                }
+            }
+
+            update(dt) {
+                // Spawners
+                if (GlobalState.weather === 'rain') this.spawn('rain', 6);
+                if (GlobalState.weather === 'snow') this.spawn('snow', 2);
+                if (GlobalState.weather === 'leaves' && Math.random() < 0.1) this.spawn('leaf', 1);
+                if (GlobalState.speed > 5 && Math.random() < 0.3) this.spawn('dust', 1);
+
+                // Update Logic
+                for (let i = this.particles.length - 1; i >= 0; i--) {
+                    let p = this.particles[i];
+                    p.x += p.vx * dt * 60; p.y += p.vy * dt * 60;
+
+                    if (p.type === 'snow') {
+                        p.osc += 0.05 * dt * 60; p.x += Math.sin(p.osc) * 1.5;
+                    } else if (p.type === 'leaf') {
+                        p.rot += p.rotSpeed * dt * 60; p.vy += Math.sin(p.x * 0.01) * 0.1;
+                    } else if (p.type === 'dust' || p.type === 'splash') {
+                        p.size += (p.type === 'dust' ? 0.2 : -0.05) * dt * 60;
+                        p.vy += 0.2 * dt * 60; p.life -= dt;
+                    }
+
+                    // Culling & Splash effects
+                    if (p.y > GlobalState.height || p.x < -100 || p.life <= 0) {
+                        if (p.type === 'rain' && p.y > GlobalState.oceanY && Math.random() < 0.2) {
+                            this.particles.push({ type: 'splash', x: p.x, y: GlobalState.oceanY, vx: p.vx * 0.2, vy: -2, size: 2, life: 0.2, maxLife: 0.2 });
+                        }
+                        this.particles.splice(i, 1);
+                    }
+                }
+            }
+
+            draw(ctx) {
+                ctx.save();
+                for (let p of this.particles) {
+                    if (p.type === 'rain') {
+                        ctx.strokeStyle = `rgba(200, 220, 255, ${0.5 - GlobalState.nightFactor * 0.3})`;
+                        ctx.lineWidth = p.size; ctx.beginPath();
+                        ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * (p.len/20), p.y - p.vy * (p.len/20)); ctx.stroke();
+                    } else if (p.type === 'snow') {
+                        ctx.fillStyle = `rgba(255, 255, 255, ${0.8 - GlobalState.nightFactor * 0.3})`;
+                        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+                    } else if (p.type === 'leaf') {
+                        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+                        ctx.fillStyle = MathUtils.lerpColor(p.color, '#1e293b', GlobalState.nightFactor);
+                        ctx.beginPath(); ctx.ellipse(0, 0, p.size, p.size/2, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+                    } else if (p.type === 'dust') {
+                        let alpha = (p.life / p.maxLife) * 0.4;
+                        ctx.fillStyle = `rgba(100, 116, 139, ${alpha})`;
+                        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+                    } else if (p.type === 'splash') {
+                        let alpha = (p.life / p.maxLife) * 0.6;
+                        ctx.fillStyle = `rgba(224, 242, 254, ${alpha})`;
+                        ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0, p.size), 0, Math.PI * 2); ctx.fill();
+                    }
+                }
+                ctx.restore();
+            }
+        }
+
+        /**
+         * ==========================================
+         * 6. L-SYSTEM FRACTAL TREES
+         * ==========================================
+         */
+        class FractalTree {
+            constructor(x) {
+                this.x = x;
+                this.scale = MathUtils.random(0.5, 0.9);
+                this.branches = [];
+                this.generate();
+            }
+
+            generate() {
+                const depth = MathUtils.randomInt(4, 5);
+                const buildBranch = (x, y, len, angle, d) => {
+                    if (d === 0) return;
+                    let endX = x + Math.cos(angle) * len;
+                    let endY = y + Math.sin(angle) * len;
+                    this.branches.push({x1: x, y1: y, x2: endX, y2: endY, w: d * 1.5});
+                    
+                    let numBranches = MathUtils.randomInt(1, 3);
+                    for(let i=0; i<numBranches; i++) {
+                        buildBranch(endX, endY, len * MathUtils.random(0.6, 0.8), angle + MathUtils.random(-0.5, 0.5), d - 1);
+                    }
+                };
+                buildBranch(0, 0, MathUtils.random(40, 80), -Math.PI/2, depth);
+            }
+
+            draw(ctx, scrollX) {
+                let sx = this.x - scrollX;
+                if (sx < -200) sx += 3000;
+                if (sx > GlobalState.width + 200) return;
+
+                ctx.save();
+                ctx.translate(sx, GlobalState.oceanY - 60);
+                ctx.scale(this.scale, this.scale);
+                
+                // Wind shear matrix skew
+                let shear = (perlin.noise(this.x * 0.01, GlobalState.globalTime*0.001, 0) * 0.15) + (GlobalState.speed * 0.005);
+                ctx.transform(1, 0, shear, 1, 0, 0);
+
+                ctx.beginPath();
+                for(let b of this.branches) {
+                    ctx.moveTo(b.x1, b.y1); ctx.lineTo(b.x2, b.y2); ctx.lineWidth = b.w;
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+
+        /**
+         * ==========================================
+         * 7. ENVIRONMENT RENDERING (Sky, Terrain, Ocean)
+         * ==========================================
+         */
+        class EnvironmentRenderer {
+            constructor() {
+                this.stars = Array.from({length: 150}, () => ({
+                    x: MathUtils.random(0, window.innerWidth),
+                    y: MathUtils.random(0, window.innerHeight * 0.6),
+                    size: MathUtils.random(0.5, 2), phase: MathUtils.random(0, Math.PI * 2)
+                }));
+
+                // Parallax Terrain Profile
+                this.layers = [
+                    { scale: 0.003, amp: 150, speed: 0.1, colorDay: '#94a3b8', colorNight: '#0f172a', baseY: 0.3 }, // Far
+                    { scale: 0.006, amp: 100, speed: 0.3, colorDay: '#64748b', colorNight: '#020617', baseY: 0.5 }, // Mid
+                    { scale: 0.012, amp: 60, speed: 0.6, colorDay: '#475569', colorNight: '#000000', baseY: 0.65 }  // Near
+                ];
+
+                this.trees = [];
+                for(let i=0; i<3000; i+=MathUtils.random(100, 200)) this.trees.push(new FractalTree(i));
+            }
+
+            drawSky(ctx, time) {
+                // Day/Night Color Logic
+                let skyTop, skyBot, nightFactor = 0;
+                
+                if (time >= 5 && time < 8) { // Dawn
+                    let t = (time - 5) / 3;
+                    skyTop = MathUtils.lerpColor('#0f172a', '#38bdf8', t);
+                    skyBot = MathUtils.lerpColor('#1e1b4b', '#fde047', t);
+                    nightFactor = 1 - t;
+                } else if (time >= 8 && time < 16) { // Day
+                    skyTop = '#38bdf8'; skyBot = '#bae6fd'; nightFactor = 0;
+                } else if (time >= 16 && time < 19) { // Dusk
+                    let t = (time - 16) / 3;
+                    skyTop = MathUtils.lerpColor('#38bdf8', '#4c1d95', t);
+                    skyBot = MathUtils.lerpColor('#bae6fd', '#f43f5e', t);
+                    nightFactor = t;
+                } else { // Night
+                    skyTop = '#020617'; skyBot = '#0f172a'; nightFactor = 1;
+                }
+
+                GlobalState.nightFactor = nightFactor;
+
+                // Gradient Background
+                let grad = ctx.createLinearGradient(0, 0, 0, GlobalState.oceanY);
+                grad.addColorStop(0, skyTop); grad.addColorStop(1, skyBot);
+                ctx.fillStyle = grad; ctx.fillRect(0, 0, GlobalState.width, GlobalState.height);
+
+                // Stars
+                if (nightFactor > 0) {
+                    ctx.save(); ctx.fillStyle = '#ffffff';
+                    for (let s of this.stars) {
+                        let twinkle = (Math.sin(GlobalState.globalTime * 3 + s.phase) + 1) / 2;
+                        ctx.globalAlpha = nightFactor * (0.3 + 0.7 * twinkle);
+                        ctx.beginPath(); ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); ctx.fill();
+                    }
+                    ctx.restore();
+                }
+
+                // Celestial Bodies
+                let cx = GlobalState.width / 2, cy = GlobalState.oceanY;
+                let rx = GlobalState.width * 0.45, ry = GlobalState.height * 0.6;
+
+                // Sun
+                let sunAngle = MathUtils.mapRange(time, 4, 20, Math.PI, 0);
+                if (time > 4 && time < 20) {
+                    let sunX = cx + Math.cos(sunAngle) * rx;
+                    let sunY = cy - Math.sin(sunAngle) * ry;
+
+                    this.drawReflection(ctx, sunX, '#fde047', 1 - nightFactor);
+
+                    let sunGrad = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 100);
+                    sunGrad.addColorStop(0, 'rgba(253, 224, 71, 1)');
+                    sunGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+                    ctx.fillStyle = sunGrad;
+                    ctx.beginPath(); ctx.arc(sunX, sunY, 100, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#fef08a';
+                    ctx.beginPath(); ctx.arc(sunX, sunY, 30, 0, Math.PI * 2); ctx.fill();
+                }
+
+                // Moon
+                let moonTime = time < 12 ? time + 24 : time;
+                let moonAngle = MathUtils.mapRange(moonTime, 18, 30, Math.PI, 0);
+                if (time < 6 || time > 16) {
+                    let moonX = cx + Math.cos(moonAngle) * rx;
+                    let moonY = cy - Math.sin(moonAngle) * ry;
+
+                    this.drawReflection(ctx, moonX, '#f8fafc', nightFactor);
+
+                    let moonGrad = ctx.createRadialGradient(moonX, moonY, 10, moonX, moonY, 80);
+                    moonGrad.addColorStop(0, 'rgba(226, 232, 240, 0.4)');
+                    moonGrad.addColorStop(1, 'rgba(226, 232, 240, 0)');
+                    ctx.fillStyle = moonGrad;
+                    ctx.beginPath(); ctx.arc(moonX, moonY, 80, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.beginPath(); ctx.arc(moonX, moonY, 20, 0, Math.PI * 2); ctx.fill();
+                }
+            }
+
+            drawReflection(ctx, xPos, colorHex, alpha) {
+                if (alpha <= 0 || xPos < -100 || xPos > GlobalState.width + 100) return;
+                ctx.save();
+                let rgb = MathUtils.hexToRgb(colorHex);
+                ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha * 0.4})`;
+                for (let i = 0; i < 15; i++) {
+                    let width = 150 - i * 8 + Math.sin(GlobalState.globalTime * 3 + i) * 20;
+                    ctx.fillRect(xPos - width/2, GlobalState.oceanY + i * 15, width, 6);
+                }
+                ctx.restore();
+            }
+
+            drawTerrain(ctx) {
+                for (let layer of this.layers) {
+                    ctx.beginPath(); ctx.moveTo(0, GlobalState.oceanY);
+                    for (let x = 0; x <= GlobalState.width; x += 10) {
+                        let nx = (x + GlobalState.distance * layer.speed) * layer.scale;
+                        let y = GlobalState.oceanY * layer.baseY + perlin.noise(nx, 0, 0) * layer.amp;
+                        ctx.lineTo(x, y);
+                    }
+                    ctx.lineTo(GlobalState.width, GlobalState.oceanY);
+                    ctx.fillStyle = MathUtils.lerpColor(layer.colorDay, layer.colorNight, GlobalState.nightFactor);
+                    ctx.fill();
+                }
+            }
+
+            drawOcean(ctx) {
+                let waterY = GlobalState.oceanY;
+                let topColor = MathUtils.lerpColor('#0284c7', '#082f49', GlobalState.nightFactor);
+                let botColor = MathUtils.lerpColor('#0369a1', '#020617', GlobalState.nightFactor);
+                let grad = ctx.createLinearGradient(0, waterY, 0, GlobalState.height);
+                grad.addColorStop(0, topColor); grad.addColorStop(1, botColor);
+                ctx.fillStyle = grad; ctx.fillRect(0, waterY, GlobalState.width, GlobalState.height - waterY);
+
+                ctx.strokeStyle = `rgba(255, 255, 255, ${0.2 - GlobalState.nightFactor * 0.1})`;
+                ctx.lineWidth = 2;
+                for (let i = 0; i < 4; i++) {
+                    ctx.beginPath();
+                    let yBase = waterY + 20 + i * 50;
+                    let offset = GlobalState.distance * (0.5 + i * 0.2) + GlobalState.globalTime * (2 + i);
+                    
+                    for (let x = 0; x <= GlobalState.width; x += 20) {
+                        let y = yBase + Math.sin(x * 0.01 + offset) * (8 + i * 2);
+                        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                    }
+                    ctx.stroke();
+                }
+
+                // Trees along the bank
+                ctx.strokeStyle = MathUtils.lerpColor('#0f172a', '#000000', GlobalState.nightFactor);
+                let treeOff = (GlobalState.distance * 0.8) % 3000;
+                for(let t of this.trees) t.draw(ctx, treeOff);
+            }
+
+            drawBoardwalk(ctx) {
+                let boardY = GlobalState.oceanY + 60;
+                ctx.fillStyle = MathUtils.lerpColor('#475569', '#0f172a', GlobalState.nightFactor);
+                ctx.fillRect(0, boardY, GlobalState.width, GlobalState.height - boardY);
+                
+                ctx.fillStyle = MathUtils.lerpColor('#64748b', '#1e293b', GlobalState.nightFactor);
+                ctx.fillRect(0, boardY, GlobalState.width, 10);
+
+                ctx.fillStyle = MathUtils.lerpColor('#cbd5e1', '#334155', GlobalState.nightFactor);
+                let offset = (GlobalState.distance * 1.5) % 150;
+                for (let x = -offset; x < GlobalState.width; x += 150) {
+                    ctx.fillRect(x, boardY + 40, 80, 10);
+                }
+            }
+        }
+
+
+        /**
+         * ==========================================
+         * 8. SVG ACTOR CONTROLLER (IK & DOM Updates)
+         * ==========================================
+         */
+        class ActorController {
+            constructor() {
+                // DOM Elements
+                const get = id => document.getElementById(id);
+                this.dom = {
+                    crankL: get('crank-arm-l'), crankR: get('crank-arm-r'),
+                    pedalL: get('pedal-l'), pedalR: get('pedal-r'),
+                    thighL: get('l-thigh'), calfL: get('l-calf'), footL: get('l-foot'), featherL: get('l-feather'),
+                    thighR: get('r-thigh'), calfR: get('r-calf'), footR: get('r-foot'), featherR: get('r-feather'),
+                    wheelF: get('wheel-front'), wheelR: get('wheel-rear'),
+                    chain: get('bike-chain'), body: get('pelican-body-group'),
+                    head: get('pelican-head'), pouch: get('pelican-pouch'),
+                    wing: get('wing-group'), scarfPath: get('scarf-path'), scarfInner: get('scarf-path-inner'),
+                    scarfKnot: get('scarf-knot'), headlight: get('headlight-beam'),
+                    blurs: document.querySelectorAll('.wheel-blur'),
+                    fishes: [get('fish-1'), get('fish-2')]
+                };
+
+                // Populate Spokes
+                let spokeGrp = get('spokes-group');
+                for(let i=0; i<16; i++) {
+                    let a = (i * Math.PI*2)/16;
+                    let l = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                    l.setAttribute("x1", "0"); l.setAttribute("y1", "0");
+                    l.setAttribute("x2", Math.cos(a)*95); l.setAttribute("y2", Math.sin(a)*95);
+                    spokeGrp.appendChild(l);
+                }
+
+                // Bike Geometry Measurements (Relative to SVG coordinate space)
+                this.bb = new Vector2(500, 650);
+                this.hipBase = new Vector2(400, 420);
+                this.crankR = 60;
+                this.thighLen = 140;
+                this.calfLen = 135;
+
+                this.crankAngle = 0;
+                this.wheelAngle = 0;
+
+                // Physics Instances
+                this.scarfPhysics = new ScarfPhysics(450, 200);
+            }
+
+            update(dt) {
+                // Time Step Variables
+                let rpm = GlobalState.speed * 0.15;
+                this.crankAngle += rpm * dt * 10;
+                this.wheelAngle += rpm * 2.5 * dt * 10; // Gear ratio
+                
+                audio.checkPedalClick(this.crankAngle, GlobalState.speed);
+
+                // Update Wheels & Drivetrain
+                let degW = this.wheelAngle * (180/Math.PI);
+                this.dom.wheelF.setAttribute('transform', `translate(800, 650) rotate(${degW})`);
+                this.dom.wheelR.setAttribute('transform', `translate(250, 650) rotate(${degW})`);
+                this.dom.chain.setAttribute('stroke-dashoffset', -(GlobalState.distance * 0.5) % 10);
+
+                let blurOp = MathUtils.clamp((GlobalState.speed - 15) / 20, 0, 0.6);
+                this.dom.blurs.forEach(b => b.setAttribute('opacity', blurOp));
+
+                // Bobbing Mechanics
+                let bobY = Math.sin(this.crankAngle * 2) * (GlobalState.speed * 0.3);
+                let pitch = Math.cos(this.crankAngle * 2) * (GlobalState.speed * 0.1);
+                
+                this.dom.body.setAttribute('transform', `translate(0, ${bobY}) rotate(${pitch} 380 340)`);
+
+                // Pelican Specific Animations
+                let headRot = Math.sin(GlobalState.globalTime * 2) * 2 - bobY * 0.5;
+                this.dom.head.setAttribute('transform', `translate(590, 100) rotate(${headRot})`);
+
+                let jiggle = Math.sin(GlobalState.globalTime * (GlobalState.speed * 0.5 + 2)) * (2 + GlobalState.speed * 0.5);
+                if (GlobalState.honkActive) jiggle += 30; // Inflate pouch when honking
+                this.dom.pouch.setAttribute('d', `M 35 15 Q 160 20 250 40 C 190 ${170+jiggle} 80 ${170+jiggle} 15 65 C 5 45 15 25 35 15 Z`);
+
+                let wingFlap = Math.sin(GlobalState.globalTime * 10) * (GlobalState.speed * 0.1);
+                this.dom.wing.setAttribute('transform', `rotate(${wingFlap} 690 340)`);
+
+                this.dom.fishes.forEach((f, i) => {
+                    let fBob = Math.sin(this.wheelAngle * 2 + i) * (GlobalState.speed * 0.2);
+                    f.setAttribute('transform', `translate(${15 + i*30}, ${-20 + fBob}) rotate(${-30 + i*50})`);
+                });
+
+                // Night Headlight
+                this.dom.headlight.setAttribute('opacity', GlobalState.nightFactor > 0.5 ? (GlobalState.nightFactor - 0.5)*2 : 0);
+
+                // Update Scarf Physics
+                // Anchor is slightly offset from the body's rotation pivot
+                let anchorX = 400 + Math.cos(pitch * Math.PI/180) * 150;
+                let anchorY = 340 + bobY - Math.sin(pitch * Math.PI/180) * 150 - 110;
+                this.dom.scarfKnot.setAttribute('cx', anchorX);
+                this.dom.scarfKnot.setAttribute('cy', anchorY);
+                
+                this.scarfPhysics.update(dt, new Vector2(anchorX, anchorY), GlobalState.speed);
+                let sPath = this.scarfPhysics.getPath();
+                this.dom.scarfPath.setAttribute('d', sPath);
+                this.dom.scarfInner.setAttribute('d', sPath);
+
+                // Inverse Kinematics for Legs
+                let hip = new Vector2(this.hipBase.x, this.hipBase.y + bobY);
+                
+                const solveLeg = (isLeft) => {
+                    let angle = this.crankAngle + (isLeft ? Math.PI : 0);
+                    let pedal = new Vector2(this.bb.x + Math.cos(angle)*this.crankR, this.bb.y + Math.sin(angle)*this.crankR);
+                    
+                    // Update Cranks
+                    let cArm = isLeft ? this.dom.crankL : this.dom.crankR;
+                    let pPad = isLeft ? this.dom.pedalL : this.dom.pedalR;
+                    cArm.setAttribute('x2', pedal.x); cArm.setAttribute('y2', pedal.y);
+                    pPad.setAttribute('transform', `translate(${pedal.x}, ${pedal.y})`);
+
+                    // Solve IK
+                    let knee = Kinematics.solveIK(hip, new Vector2(pedal.x, pedal.y - 10), this.thighLen, this.calfLen, true);
+                    
+                    let dThigh = isLeft ? this.dom.thighL : this.dom.thighR;
+                    let dCalf = isLeft ? this.dom.calfL : this.dom.calfR;
+                    let dFoot = isLeft ? this.dom.footL : this.dom.footR;
+                    let dFeather = isLeft ? this.dom.featherL : this.dom.featherR;
+
+                    dThigh.setAttribute('d', `M ${hip.x} ${hip.y} L ${knee.x} ${knee.y}`);
+                    dCalf.setAttribute('d', `M ${knee.x} ${knee.y} L ${pedal.x} ${pedal.y - 5}`);
+                    
+                    let fw = isLeft ? 30 : 35; // Foot width
+                    dFoot.setAttribute('d', `M ${pedal.x-15} ${pedal.y-5} L ${pedal.x+fw} ${pedal.y+10} L ${pedal.x+fw} ${pedal.y+15} L ${pedal.x-15} ${pedal.y} Z`);
+
+                    // Dynamic Thigh Cover
+                    dFeather.setAttribute('d', `M ${hip.x-10} ${hip.y-10} Q ${hip.x+40} ${hip.y+60} ${knee.x} ${knee.y} Q ${hip.x-30} ${hip.y+50} ${hip.x-10} ${hip.y-10} Z`);
+                };
+
+                solveLeg(true);  // Left
+                solveLeg(false); // Right
+            }
+        }
+
+
+        /**
+         * ==========================================
+         * 9. GLOBAL STATE & APPLICATION ENGINE
+         * ==========================================
+         */
+        const GlobalState = {
+            width: window.innerWidth,
+            height: window.innerHeight,
+            oceanY: window.innerHeight * 0.75,
+            globalTime: 0,
+            distance: 0,
+            speed: 15,
+            time: 12.0,
+            zoom: 1.0,
+            weather: 'clear',
+            nightFactor: 0,
+            honkActive: false
+        };
+
+        class AppEngine {
+            constructor() {
+                this.bgCtx = document.getElementById('bg-canvas').getContext('2d', {alpha: false});
+                this.midCtx = document.getElementById('mid-canvas').getContext('2d');
+                this.fgCtx = document.getElementById('fg-canvas').getContext('2d');
+
+                this.envRenderer = new EnvironmentRenderer();
+                this.actorCtrl = new ActorController();
+                this.particles = new ParticleSystem();
+
+                this.boids = [];
+                for(let i=0; i<15; i++) this.boids.push(new Boid(MathUtils.random(0, GlobalState.width), MathUtils.random(0, GlobalState.oceanY)));
+
+                this.lastTime = performance.now();
+                
+                this.bindUI();
+                this.resize();
+                window.addEventListener('resize', this.resize.bind(this));
+            }
+
+            resize() {
+                GlobalState.width = window.innerWidth;
+                GlobalState.height = window.innerHeight;
+                GlobalState.oceanY = window.innerHeight * 0.75;
+                
+                document.querySelectorAll('.layer').forEach(c => {
+                    c.width = GlobalState.width; c.height = GlobalState.height;
+                });
+            }
+
+            bindUI() {
+                // Initial Overlay
+                document.getElementById('start-btn').addEventListener('click', () => {
+                    document.getElementById('start-screen').style.opacity = '0';
+                    setTimeout(() => document.getElementById('start-screen').remove(), 1000);
+                    audio.init();
+                    document.getElementById('dashboard').classList.add('active');
+                    requestAnimationFrame(this.loop.bind(this));
+                });
+
+                // Range Sliders
+                const bindSlider = (id, key, valId, format) => {
+                    document.getElementById(id).addEventListener('input', e => {
+                        let v = parseFloat(e.target.value);
+                        GlobalState[key] = v;
+                        document.getElementById(valId).innerText = format(v);
+                        if (id === 'inp-speed') {
+                            let hudSpeed = document.getElementById('hud-speed');
+                            if (hudSpeed) hudSpeed.innerText = Math.round(v);
+                        }
+                    });
+                };
+
+                bindSlider('inp-speed', 'speed', 'val-speed', v => `${v.toFixed(1)} km/h`);
+                bindSlider('inp-time', 'time', 'val-time', MathUtils.formatTime);
+
+                // Weather Buttons
+                const weatherBtns = ['btn-clear', 'btn-rain', 'btn-snow', 'btn-leaves'];
+                weatherBtns.forEach(id => {
+                    document.getElementById(id).addEventListener('click', (e) => {
+                        weatherBtns.forEach(b => document.getElementById(b).classList.remove('active'));
+                        e.target.classList.add('active');
+                        GlobalState.weather = id.replace('btn-', '');
+                    });
+                });
+
+                // Honk Button
+                document.getElementById('btn-honk').addEventListener('click', () => {
+                    GlobalState.honkActive = true;
+                    audio.playBell();
+                    this.particles.spawn('splash', 8); // Water splash from soundwave
+                    setTimeout(() => GlobalState.honkActive = false, 1200);
+                });
+            }
+
+            loop(timestamp) {
+                let dt = (timestamp - this.lastTime) / 1000;
+                if (dt > 0.1) dt = 0.1; // Cap to prevent lag physics explosions
+                this.lastTime = timestamp;
+
+                // Update State
+                GlobalState.globalTime += dt;
+                GlobalState.distance += GlobalState.speed * dt * 5;
+                
+                if (GlobalState.speed > 0) {
+                    GlobalState.time += dt * 0.05; // Auto progress time
+                    if (GlobalState.time >= 24) GlobalState.time -= 24;
+                    document.getElementById('inp-time').value = GlobalState.time;
+                    document.getElementById('val-time').innerText = MathUtils.formatTime(GlobalState.time);
+                    let hudTime = document.getElementById('hud-time');
+                    if (hudTime) hudTime.innerText = MathUtils.formatTime(GlobalState.time);
+                }
+
+                // Stats UI
+                document.getElementById('stat-dist').innerText = (GlobalState.distance / 1000).toFixed(2) + ' km';
+                let hudDist = document.getElementById('hud-dist');
+                if(hudDist) hudDist.innerText = (GlobalState.distance / 1000).toFixed(2);
+                document.getElementById('stat-cadence').innerText = Math.round(GlobalState.speed * 4) + ' rpm';
+
+                // Audio Update
+                audio.updateWind(GlobalState.speed);
+
+                // 1. Render Background Canvas
+                this.bgCtx.clearRect(0, 0, GlobalState.width, GlobalState.height);
+                this.envRenderer.drawSky(this.bgCtx, GlobalState.time);
+                this.envRenderer.drawTerrain(this.bgCtx);
+
+                // 2. Render Midground Canvas
+                this.midCtx.clearRect(0, 0, GlobalState.width, GlobalState.height);
+                this.envRenderer.drawOcean(this.midCtx);
+                for (let b of this.boids) {
+                    b.flock(this.boids, dt);
+                    b.update(dt); b.draw(this.midCtx);
+                }
+                this.envRenderer.drawBoardwalk(this.midCtx);
+
+                // 3. Update SVG Actor Layer
+                this.actorCtrl.update(dt);
+
+                // 4. Render Foreground Weather Particles
+                this.fgCtx.clearRect(0, 0, GlobalState.width, GlobalState.height);
+                this.particles.update(dt);
+                this.particles.draw(this.fgCtx);
+
+                requestAnimationFrame(this.loop.bind(this));
+            }
+        }
+
+        // Bootstrap
+        window.onload = () => { new AppEngine(); };
+
+    </script>
+</body>
+</html>
